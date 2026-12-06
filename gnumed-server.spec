@@ -35,8 +35,8 @@ occupational therapists.
 #Patch GM_SERVER_DIR path
 #-GM_SERVER_DIR="/var/lib/gnumed/server/bootstrap"
 #+GM_SERVER_DIR="/usr/share/gnumed-server/bootstrap"
-%patch0 -p1
-%patch1 -p1
+%patch 0 -p1
+%patch 1 -p1
 
 %build
 
