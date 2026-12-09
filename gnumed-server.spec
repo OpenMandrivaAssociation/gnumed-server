@@ -1,99 +1,100 @@
 Name:		gnumed-server
-Version:	16.14
-Release:	3
+Version:	22.35
+Release:	1
 Summary:	The GNUmed back end server
 Group:		System/Servers
-License:	GPLv2+ or GPLv1
+License:	GPLv2+
 URL:		https://www.gnumed.de
-Source0:	http://www.gnumed.de/downloads/server/v16/%{name}.%{version}.tgz
-Source1:	http://www.gnu.org/licenses/gpl-1.0.txt	
-Patch0:		gnumed-server-correct-dir.patch
-Patch1:		upgrade-path.diff
+Source0:	https://www.gnumed.de/downloads/server/v22/%{name}.%{version}.tgz
 
 BuildArch:	noarch
 
 Requires:	python
-Requires:	python-psycopg2
-Requires:	mailx
+Requires:	python%{pyver}dist(psycopg2)
 Requires:	bzip2
-Requires:	openssl
 Requires:	postgresql
+Requires:	postgresql-plpgsql
 Requires:	rsync
-Requires:	postgresql-plpgsql 
-
 
 %description
-The GNUmed project builds an open source Electronic Medical Record. 
-It is developed by a handful of medical doctors and programmers from 
-all over the world. It can be useful to anyone documenting the health 
-of patients, including but not limited to doctors, physical therapists, 
+The GNUmed project builds an open source Electronic Medical Record.
+It is developed by a handful of medical doctors and programmers from
+all over the world. It can be useful to anyone documenting the health
+of patients, including but not limited to doctors, physical therapists,
 occupational therapists.
+
+22.35 is the current server release. The package carries the schema
+and the bootstrap, upgrade, and backup tools. Database configuration
+is read from /etc/gnumed.
 
 %prep
 %setup -q -n gnumed-server.%{version}
 
-#Patch GM_SERVER_DIR path
-#-GM_SERVER_DIR="/var/lib/gnumed/server/bootstrap"
-#+GM_SERVER_DIR="/usr/share/gnumed-server/bootstrap"
-%patch 0 -p1
-%patch 1 -p1
+sed -i 's|^GM_SERVER_DIR=.*|GM_SERVER_DIR="%{_datadir}/gnumed/server/bootstrap"|' \
+	server/gm-bootstrap_server server/gm-upgrade_server server/gm-fixup_server
+sed -i '1s|#!/usr/bin/env python3|#!/usr/bin/python|' server/gm-fingerprint_db.py
+sed -i '1s|#!/usr/bin/python3|#!/usr/bin/python|' server/bootstrap/bootstrap_gm_db_system.py
 
 %build
 
 %install
-pushd server
+# The upstream unit names /usr/sbin. The package installs the script in the bindir.
+sed -i 's|^ExecStart=.*|ExecStart=%{_bindir}/gm-backup_and_zip_database|' \
+	server/gm-backup_and_zip_database.service
 
-#Copy to /usr/share/gnumed-server/
-%__install -d %{buildroot}%{_datadir}/gnumed/server
-cp -p -r bootstrap %{buildroot}%{_datadir}/gnumed/server
-cp -p -r pycommon %{buildroot}%{_datadir}/gnumed/server
-cp -p -r sql %{buildroot}%{_datadir}/gnumed/server
-%__install -m 644 __init__.py %{buildroot}%{_datadir}/gnumed/server
+pushd server
+for conffile in bootstrap/*.conf; do
+	sed -i 's/^\(interactive[[:space:]]*=[[:space:]]*\)yes/\1no/' "$conffile"
+	sed -i 's/^\(password[[:space:]]*=[[:space:]]*\)/\1 gm-dbo/' "$conffile"
+done
+
+install -d %{buildroot}%{_datadir}/gnumed/server
+cp -a bootstrap pycommon sql %{buildroot}%{_datadir}/gnumed/server
+install -m 644 __init__.py %{buildroot}%{_datadir}/gnumed/server
 echo "%{version}" > %{buildroot}%{_datadir}/gnumed/server/version.txt
 
-# silcence bootstrap process by setting interactive to 'no' and set 'gm-dbo' as default password
-for conffile in `find %{buildroot}/%{_datadir}/gnumed/server/bootstrap -maxdepth 1 -type f -name \*.conf` ; do \
-   sed -i 's/^\(interactive[[:space:]]*=[[:space:]]*\)yes/\1no/' "$conffile" ; \
-   sed -i 's/^\(password[[:space:]]*=[[:space:]]*\)/\1 gm-dbo/' "$conffile" ; \
+install -d %{buildroot}%{_sysconfdir}/gnumed
+if [ -f etc/gnumed/gnumed-backup.conf.example ]; then
+	install -m 644 etc/gnumed/gnumed-backup.conf.example \
+		%{buildroot}%{_sysconfdir}/gnumed/gnumed-backup.conf
+fi
+install -m 644 etc/gnumed/*.conf %{buildroot}%{_sysconfdir}/gnumed/
+
+install -d %{buildroot}%{_mandir}/man1
+install -d %{buildroot}%{_mandir}/man8
+install -m 644 doc/*.1 %{buildroot}%{_mandir}/man1
+install -m 644 doc/*.8 %{buildroot}%{_mandir}/man8
+
+install -d %{buildroot}%{_bindir}
+for f in gm-*.sh; do
+	install -m 755 "$f" %{buildroot}%{_bindir}/${f%.sh}
+done
+for f in gm-*.py; do
+	install -m 755 "$f" %{buildroot}%{_bindir}/${f%.py}
+done
+for f in gm-*; do
+	case $f in
+	*.sh|*.py|*.service|*.timer) continue ;;
+	esac
+	install -m 755 "$f" %{buildroot}%{_bindir}/$f
 done
 
-
-#copy config files to /etc
-%__install -d %{buildroot}%{_sysconfdir}/%{name}
-rename .conf.example .conf etc/gnumed/*.conf.example
-#for conf in etc/gnumed/*.conf.example 
-#    do mv $conf `echo $conf|sed 's/.example$//'`
-#done
-%__install -m 644 etc/gnumed/*.conf %{buildroot}%{_sysconfdir}/%{name}
-
-#create .xz files and copy them to mandir
-%__install -d %{buildroot}%{_mandir}/man8/
-%__install -d %{buildroot}%{_mandir}/man1/
-
-for man in `ls doc/*.*`; \
-    do xz $man; \
-done
-%__install -m 644 doc/*.8.xz %{buildroot}%{_mandir}/man8
-%__install -m 644 doc/*.1.xz %{buildroot}%{_mandir}/man1
-
-
-#remove .sh extensions
-#copy all scripts to bin dir
-%__install -d -m 755 %{buildroot}%{_bindir}
-rename ".sh" "" gm-*.sh
-rename ".py" "" gm-*.py
-%__install -m 755 gm-* %{buildroot}%{_bindir}
-
-popd  
-
+install -D -m 644 gm-backup_and_zip_database.service \
+	%{buildroot}%{_unitdir}/gm-backup_and_zip_database.service
+install -D -m 644 gm-backup_and_zip_database.timer \
+	%{buildroot}%{_unitdir}/gm-backup_and_zip_database.timer
+popd
 
 %files
 %doc server/doc/README server/doc/schema/* server/GnuPublicLicense.txt
 %{_datadir}/gnumed/server/
 %{_bindir}/gm-*
-%{_mandir}/man?/gm-*
-%config(noreplace) %{_sysconfdir}/%{name}/
-
+%{_mandir}/man1/*
+%{_mandir}/man8/*
+%{_unitdir}/gm-backup_and_zip_database.service
+%{_unitdir}/gm-backup_and_zip_database.timer
+%dir %{_sysconfdir}/gnumed
+%config(noreplace) %{_sysconfdir}/gnumed/*.conf
 
 %changelog
 * Mon May 21 2012 Dmitry Mikhirev <dmikhirev@mandriva.org> 16.14-1
@@ -120,4 +121,3 @@ popd
 * Thu Dec 01 2011 Dmitry Mikhirev <dmikhirev@mandriva.org> 16.5-1
 + Revision: 736010
 - imported package gnumed-server
-
